@@ -1,0 +1,14 @@
+{
+    "hidden_size": 768,
+    "num_hidden_layers": 12,
+    "num_attention_heads": 12,
+    "head_size": 64,
+    "num_key_value_heads": 4,
+    "vocab_size": 15000,
+    "attn_gate_type": "head",
+    "architecture_type": "moe",
+    "moe_intermediate_size": 512,
+    "n_shared_experts": 1,
+    "n_routed_experts": 15,
+    "num_experts_per_tok": 3
+}
