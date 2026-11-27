@@ -12,6 +12,9 @@ SFT 训练脚本：由 pretrain.py 复制后做少量修改得到，便于与预
 import os
 import sys
 
+from dotenv import load_dotenv  # 从 .env 加载 API Key 等敏感配置
+load_dotenv()
+
 # 禁用 tokenizers 并行警告
 os.environ['TOKENIZERS_PARALLELISM'] = 'false'
 
@@ -194,7 +197,7 @@ if __name__ == "__main__":
     parser.add_argument("--eval_bench", default=1, type=int, choices=[0, 1], help="是否评测benchmark（0=否，1=是）")
     parser.add_argument("--eval_interval", type=int, default=1000, help="每隔多少 step 跑 mini_bench（0=关闭），用当前模型推理+DeepSeek Judge 打分")
     # [SFT] 新增：mini_bench 评测参数（使用 DeepSeek API）
-    parser.add_argument("--judge_api_key", type=str, default='', help="Judge API Key（可直接传入或从环境变量 DEEPSEEK_API_KEY 读取）")
+    parser.add_argument("--judge_api_key", type=str, default=os.environ.get("DEEPSEEK_API_KEY", ""), help="Judge API Key（默认从环境变量 DEEPSEEK_API_KEY 读取，也可直接传入）")
     parser.add_argument("--judge_model", type=str, default="deepseek-chat", help="Judge 模型名")
     # [GateAttn兼容] 与 pretrain.py / pretrain_without_ddp.py 保持一致的 Gated Attention 参数
     parser.add_argument("--attn_gate_type", type=str, default="none", help="注意力门控类型（none/token/head/channel）")
@@ -237,7 +240,7 @@ if __name__ == "__main__":
     if args.use_swanlab == 1 and is_main_process():  # [DDP] 仅主进程上报；without_ddp 无 is_main_process()
         import swanlab
         # 传自己的 API Key
-        swanlab.login(api_key="")
+        swanlab.login(api_key=os.environ.get("SWANLAB_API_KEY", ""))
         swanlab_id = ckp_data.get('swanlab_id') if ckp_data else None
         swanlab_run = swanlab.init(
             project=args.swanlab_project,

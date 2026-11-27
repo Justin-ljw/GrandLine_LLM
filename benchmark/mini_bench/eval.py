@@ -3,10 +3,12 @@
 """
 mini_bench 评测：推理 + Judge（使用 DeepSeek API）
 依赖：pip install openai
-环境变量：export DEEPSEEK_API_KEY="your-key-here"
+环境变量：在项目根目录 .env 中配置 DEEPSEEK_API_KEY（或 export DEEPSEEK_API_KEY="your-key-here"）
 """
 import os, json, re, torch
 from pathlib import Path
+from dotenv import load_dotenv  # 从 .env 加载 API Key 等敏感配置
+load_dotenv()
 
 _BENCH_JSONL = Path(__file__).parent / "100_mini_prompt.jsonl"
 DIMENSIONS = ["fluency", "factuality", "instruction_following"]

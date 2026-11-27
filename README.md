@@ -24,6 +24,7 @@ GrandLine_LLM 是一个从零开始构建的 **类 Qwen 3 Dense架构 / Deepseek
 - 🧠 **原生的 Dense 架构设计**：从底层构建大语言模型结构，包含以下核心实现：
   - **GQA (分组查询注意力)**、**SwiGLU (门控前馈神经网络)**、**MoE (混合专家机制)**。
   - **RoPE (旋转位置编码)**、**KV Cache (键值缓存加速)**、**RMS Norm (均方根归一化)**。
+  - **Gate Attention (门控注意力)**
 - 🔠 **定制化 BBPE Tokenizer**：针对项目语料从头训练 Byte-Level BPE 分词器，提供更高的中文分词效率。
 - 🚀 **全链路训练体系**：
   - **Pre-training (PT)**: 大规模无监督语料知识注入。带有 **LR Warmup & Cosine Decay (学习率预热与余弦衰减)** 策略。
@@ -71,6 +72,25 @@ GrandLine_LLM 是一个从零开始构建的 **类 Qwen 3 Dense架构 / Deepseek
 4. **GRPO (强化学习)**: 结合 LLM-as-Judge 与规则格式约束进行本地强化学习，大幅降低虚假幻觉，人类偏好对齐度显著提升。
 
 ![Training Pipeline](images/Training_Pipeline.jpg)
+
+---
+
+<br>
+
+## 🚪 Gate Attention 门控注意力 (Gate Attention)
+
+在注意力输出上乘一个可学习门控 `attn_output * sigmoid(W_g(x))`，Dense / MoE 通用，默认关闭。`attn_gate_type` 控制粒度：
+
+| 取值 | 门控粒度 |
+| :--- | :--- |
+| `none` | 不使用门控（默认） |
+| `token` | 每个 token 一个标量门 |
+| `head` | 每个注意力头一个门 |
+| `channel` | 每个隐藏通道一个门 |
+
+`attn_gate_init_bias` 默认 `4.0`，使训练初期 `gate ≈ 0.982`，几乎不影响注意力输出。
+开启 `--enable_gate_monitor 1` 可按层打印门控的 `mean/std/min/max` 与开合比例 `closed_ratio` / `open_ratio`，并写入 SwanLab：
+`std` 长期接近 0 说明门控未学到自适应信息，`mean` 趋向 0/1 则说明门控塌缩。实现见 `model/attn_output_gate.py`。
 
 ---
 
@@ -248,23 +268,50 @@ GrandLine_LLM/
 │   ├── pretrain_dataset.py         # Pre-training 阶段 PyTorch Dataset 封装
 │   ├── sft_dataset.py              # Supervised Fine-Tuning 指令包装与 Dataset 实现
 │   └── grpo_dataset.py             # 强化学习阶段生成与奖励计算所需 Dataset 封装
+├── llm_profiler/                   # 模型参数量计算器 (Dense / MoE)
+│   ├── config.py                   # 参数量估算所用的模型配置解析与架构推断
+│   ├── module.py                   # 各模块参数量估算 (Attention / FFN / MoE / Embedding)
+│   ├── main.py                     # 命令行入口：python -m llm_profiler.main <config.json>
+│   ├── llm_config.json             # Dense 架构示例配置
+│   └── llm_config_moe.json         # MoE 架构示例配置
 ├── model/                          # 模型基础架构原生实现
 │   ├── config.py                   # GrandLine 模型总体架构的超参数配置定义
-│   └── model_grandline.py          # Decoder-only 核心实现 (手动实现 RoPE, GQA, SwiGLU, KV Cache 等)
+│   ├── config_moe.py               # GrandLine MoE 架构的超参数配置定义
+│   ├── model_grandline.py          # Decoder-only 核心实现 (手动实现 RoPE, GQA, SwiGLU, KV Cache 等)
+│   ├── model_grandline_moe.py      # DeepSeekMoE 风格的 MoE Decoder-only 核心实现
+│   └── attn_output_gate.py         # Gated Attention 门控模块与 GateMonitor 监控实现
 ├── tokenizer_15k/                  # 自训练 BBPE (Byte-Level BPE) 分词器产物库
 │   ├── tokenizer.json              # 底层词表定义与 BPE Merge 规则集合
 │   └── tokenizer_config.json       # HuggingFace 兼容的分词器元信息配置文件
+├── scripts/                        # 启动脚本
+│   └── run_pretrain_demo.sh        # 单卡/多卡预训练启动脚本 (支持 Dense / MoE 与门控)
 ├── train/                          # 模型训练生命周期管理与启动脚本
 │   ├── pretrain.py                 # 分布式预训练主干逻辑 (DDP并行, 自动断点续训, 余弦退火)
 │   ├── pretrain_without_ddp.py     # 单卡预训练基线实现 (用于调试或资源受限场景)
 │   ├── train_sft.py                # 全参数指令微调训练流程控制
 │   ├── train_grpo.py               # 原生手写的 GRPO (Group Relative Policy Optimization) 强化学习脚本
 │   ├── train_tokenizer.py          # 基于自建语料域的 BPE 词表训练构建脚本
-│   └── utils.py                    # 训练通用的基础设施与工具函数 (I/O, Logging, Checkpointing)
+│   └── utils.py                    # 训练通用的基础设施与工具函数 (I/O, Logging, Checkpointing, GateMonitor 统计)
+├── pretrain_tutorial.md            # 新环境配置、依赖安装与预训练验收指南
 ├── eval.py                         # 基于控制台的终端对话推理与模型快速测试入口
 ├── requirements.txt                # 项目运行环境声明与 Python 依赖清单
 └── README.md                       # 项目使用手册与技术文档
 ```
+
+---
+
+<br>
+
+## 🧮 模型参数量计算器 (Model Parameter Profiler)
+
+`llm_profiler/` 无需实例化模型即可估算参数量：
+
+```bash
+python -m llm_profiler.main llm_profiler/llm_config.json      # Dense
+python -m llm_profiler.main llm_profiler/llm_config_moe.json  # MoE
+```
+
+MoE 配置会额外输出每 token 的激活参数量（按 top-k 路由专家统计）。
 
 ---
 
@@ -299,11 +346,41 @@ cd GrandLine_LLM
 pip install -r requirements.txt
 ```
 
+### 配置 API Key（环境变量）
+在根目录下创建 `.env` 文件，并把示例文件 `.env.example` 的内容复制进去，填入自己的 Key（`.env` 已被 `.gitignore` 忽略，不会提交到仓库）：
+```bash
+cp .env.example .env
+```
+
+| 变量 | 说明 |
+| --- | --- |
+| `DEEPSEEK_API_KEY` | SFT / GRPO 训练的 LLM Judge 及 mini_bench 评测使用的 DeepSeek API Key |
+| `SWANLAB_API_KEY` | SwanLab 实验记录 API Key（可选） |
+
+各训练脚本会自动加载项目根目录的 `.env`；也可直接用命令行参数 `--judge_api_key` 或系统环境变量覆盖。
+
 ### 快速对话测试
 只需要通过项目内的 `eval.py` 脚本，并将模型权重文件路径传入 `model_path` 参数即可直接开始对话：
 ```bash
 python eval.py --model_path model_weight/dense/grpo_768.pth
 ```
+
+<br>
+
+### 教学友好预训练脚本
+
+在仓库根目录通过环境变量组织训练参数：
+
+```bash
+bash scripts/run_pretrain_demo.sh                                           # 单卡 Dense
+NPROC_PER_NODE=2 bash scripts/run_pretrain_demo.sh                          # 多卡
+ARCHITECTURE_TYPE=moe bash scripts/run_pretrain_demo.sh                     # MoE
+ATTN_GATE_TYPE=head ENABLE_GATE_MONITOR=1 bash scripts/run_pretrain_demo.sh # 门控实验
+```
+
+完整环境配置与验收流程见 [pretrain_tutorial.md](pretrain_tutorial.md)。
+
+<br>
 
 ### 模型训练启动命令 (Training Commands)
 ```bash
@@ -326,9 +403,10 @@ python pretrain_without_ddp.py --data_path "YOUR_PRETRAIN_DATA_PATH"
 
 **3. 指令微调 (Supervised Fine-Tuning, SFT)**
 
-启动 SFT 训练须基于预训练模型的权重。请指定 --model_path，如需激活内置的大模型自动化评测管线，则需同传 --api_key：
+启动 SFT 训练须基于预训练模型的权重。请指定 --model_path。
+如需激活内置的大模型自动化评测管线，请在 `.env` 中配置 `DEEPSEEK_API_KEY`（或传入 --judge_api_key）：
 ```bash
-python train_sft.py --from_weight "model_weight/dense/pretrain_768.pth" --data_path "YOUR_SFT_DATA_PATH" --judge_api_key "YOUR_API_KEY" --judge_model "deepseek-chat"
+python train_sft.py --from_weight "model_weight/dense/pretrain_768.pth" --data_path "YOUR_SFT_DATA_PATH" --judge_model "deepseek-chat"
 ```
 
 **4. 思维链蒸馏 (Chain-of-Thought Distillation)**
@@ -340,9 +418,23 @@ python train_sft.py --from_weight "model_weight/dense/sft_768.pth" --data_path "
 
 **5. 强化学习对齐 (GRPO)**
 
-启动 GRPO 训练需继承上一阶段（蒸馏或 SFT）的权重。由于本项目采用了 LLM-as-a-Judge 奖励模型，必须传入有效的前沿大模型 API Key（用于计算文本生成维度的评测奖励得分）：
+启动 GRPO 训练需继承上一阶段（蒸馏或 SFT）的权重。
+由于本项目采用了 LLM-as-a-Judge 奖励模型，需在 `.env` 中配置有效的 `DEEPSEEK_API_KEY`（或传入 --judge_api_key，用于计算文本生成维度的评测奖励得分）：
 ```bash
-python train_grpo.py --sft_model_path "model_weight/dense/thinking_distill_768.pth" --data_path "YOUR_GRPO_DATA_PATH" --judge_api_key "YOUR_API_KEY" --judge_model "deepseek-chat"
+python train_grpo.py --sft_model_path "model_weight/dense/thinking_distill_768.pth" --data_path "YOUR_GRPO_DATA_PATH" --judge_model "deepseek-chat"
+```
+
+**6. MoE 架构训练 (MoE Architecture)**
+
+所有训练脚本通过 `--architecture_type moe` 切换到 MoE，专家超参可用 `--moe_intermediate_size` / `--n_shared_experts` / `--n_routed_experts` / `--num_experts_per_tok` 覆盖；权重架构需与参数匹配：
+```bash
+python pretrain.py --architecture_type moe --data_path "YOUR_PRETRAIN_DATA_PATH"
+```
+
+**7. Gate Attention 门控实验**
+
+```bash
+python pretrain.py --attn_gate_type head --enable_gate_monitor 1 --data_path "YOUR_PRETRAIN_DATA_PATH"
 ```
 
 ---

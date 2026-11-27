@@ -10,6 +10,9 @@ GrandLine 预训练脚本（支持多卡 DDP）
 import os
 import sys
 
+from dotenv import load_dotenv  # 从 .env 加载 API Key 等敏感配置
+load_dotenv()
+
 # 禁用 tokenizers 并行警告
 os.environ['TOKENIZERS_PARALLELISM'] = 'false'
 
@@ -278,7 +281,7 @@ if __name__ == "__main__":
     if args.use_swanlab == 1 and is_main_process():  # [DDP] 仅主进程上报；without_ddp 无 is_main_process()
         import swanlab
         # 传自己的 API Key
-        swanlab.login(api_key="")
+        swanlab.login(api_key=os.environ.get("SWANLAB_API_KEY", ""))
         swanlab_id = ckp_data.get('swanlab_id') if ckp_data else None
         swanlab_run = swanlab.init(
             project=args.swanlab_project,

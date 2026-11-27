@@ -5,6 +5,9 @@
 import os
 import sys
 
+from dotenv import load_dotenv  # 从 .env 加载 API Key 等敏感配置
+load_dotenv()
+
 import torch.amp
 
 os.environ['TOKENIZERS_PARALLELISM'] = 'false'  # 禁止tokenizers库的并行化，避免死锁
@@ -243,7 +246,7 @@ if __name__ == "__main__":
     if args.use_swanlab == 1:
         import swanlab
         # 传自己的 API Key
-        swanlab.login(api_key='')
+        swanlab.login(api_key=os.environ.get("SWANLAB_API_KEY", ""))
         swanlab_id = ckp_data.get('swanlab_id') if ckp_data else None
         swanlab_run = swanlab.init(
             project=args.swanlab_project,

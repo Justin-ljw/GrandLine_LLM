@@ -9,6 +9,10 @@ GRPO (Group Relative Policy Optimization) 训练脚本
 import os
 import sys
 import json
+
+from dotenv import load_dotenv  # 从 .env 加载 API Key 等敏感配置
+load_dotenv()
+
 os.environ['TOKENIZERS_PARALLELISM'] = 'false'
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
@@ -429,7 +433,7 @@ if __name__ == "__main__":
     # GRPO 参数
     parser.add_argument("--num_generations", type=int, default=4)
     parser.add_argument("--beta", type=float, default=0.05)
-    parser.add_argument("--judge_api_key", type=str, default='')
+    parser.add_argument("--judge_api_key", type=str, default=os.environ.get("DEEPSEEK_API_KEY", ""), help="Judge API Key（默认从环境变量 DEEPSEEK_API_KEY 读取，也可直接传入）")
     parser.add_argument("--judge_model", type=str, default="deepseek-chat")
     
     # 控制
@@ -493,7 +497,7 @@ if __name__ == "__main__":
     swanlab_run = None
     if args.use_swanlab and is_main_process():
         import swanlab
-        swanlab.login(api_key="")
+        swanlab.login(api_key=os.environ.get("SWANLAB_API_KEY", ""))
         swanlab_run = swanlab.init(project=args.swanlab_project, experiment_name=run_name,
                                    id=ckp_data.get('swanlab_id') if ckp_data else None, config=vars(args))
         Logger(f'SwanLab: {run_name}')
