@@ -24,6 +24,13 @@ class GrandLineMoEConfig(PretrainedConfig):
         bos_token_id: 开始 token ID
         eos_token_id: 结束 token ID
         flash_attn: 是否启用 Flash Attention
+
+        # Gated Attention
+        attn_gate_type: gate attn的粒度，只能是("none", "token", "head", "channel")之一
+        attn_gate_init_bias: W_gate 的初始偏置值
+        enable_gate_monitor: 是否启用门控监控。开启后会统计每层注意力输出门控的分布
+                             （mean/std/min/max、接近 0/1 的比例），具体逻辑见
+                             model/attn_output_gate.py 中的 GateMonitor
     """
     
     def __init__(
@@ -114,7 +121,7 @@ class GrandLineMoEConfig(PretrainedConfig):
                 raise ValueError(f'Invalid attn_gate_type={attn_gate_type}')
             self.attn_gate_type = attn_gate_type
             self.attn_gate_init_bias = attn_gate_init_bias
-            # 门控监控开关（目前仅作为配置项透传，监控逻辑尚未实现）
+            # 门控监控开关：开启后 AttnOutputGate 会在 forward 中记录 gate 统计（见 GateMonitor）
             self.enable_gate_monitor = bool(enable_gate_monitor)
 
     

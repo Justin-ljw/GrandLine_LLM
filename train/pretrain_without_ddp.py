@@ -27,7 +27,7 @@ from model.model_grandline import GrandLineForCausalLM
 # [MoE兼容] 引入 MoE 架构的配置类与模型类
 from model.config_moe import GrandLineMoEConfig
 from model.model_grandline_moe import GrandLineMoEForCausalLM
-from utils import Logger, get_lr, SkipBatchSampler
+from utils import Logger, get_lr, SkipBatchSampler, collect_gate_stats, format_gate_stats
 from benchmark.evaluator import run_benchmark
 
 _BENCH_PRETRAIN_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "benchmark")
@@ -99,7 +99,16 @@ def train_epoch(epoch, loader, iters, start_step=0, swanlab=None, total_steps=No
             
             if swanlab:
                 swanlab.log({"loss": current_loss, "learning_rate": current_lr, "eta_time": eta_min}, step=global_step)
-        
+
+            # gate_monitor：统计并打印各层 Gated Attention 门控分布（仅在 --enable_gate_monitor 1 时）
+            # collect_gate_stats 会自动剥掉 torch.compile 外壳；统计含义见 model/attn_output_gate.py
+            if args.enable_gate_monitor:
+                gate_payload, gate_text = format_gate_stats(collect_gate_stats(model))
+                if gate_text:
+                    Logger(f'GateMonitor: {gate_text}')
+                    if swanlab:
+                        swanlab.log(gate_payload, step=global_step)
+
         # 保存 checkpoint
         if global_step % args.save_interval == 0 or step == iters - 1:
             model.eval()
@@ -190,7 +199,7 @@ if __name__ == "__main__":
     # Gated Attention
     parser.add_argument("--attn_gate_type", type=str, default="none", help="注意力门控类型")
     parser.add_argument("--attn_gate_init_bias", type=float, default=4.0, help="注意力门控投影层bias初始值")
-    parser.add_argument("--enable_gate_monitor", default=0, type=int, choices=[0, 1], help="是否启用注意力门控监控（当前仅作为配置项保留）")
+    parser.add_argument("--enable_gate_monitor", default=0, type=int, choices=[0, 1], help="是否启用注意力门控监控（统计各层 gate 的 mean/std/min/max 与开合比例）")
     
     args = parser.parse_args()
     

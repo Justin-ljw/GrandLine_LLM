@@ -28,7 +28,9 @@ class GrandLineConfig(PretrainedConfig):
         # Gated Attention
         attn_gate_type: gate attn的粒度，只能是("none", "token", "head", "channel")之一，其中"none"表示不使用gate
         attn_gate_init_bias: W_gate的初始偏置值（较大，用于抵消W全0初始化带来的训练波动，使得初始时gate影响很小）
-        enable_gate_monitor: 是否启用门控监控（当前仅作为配置项保留，监控逻辑尚未实现）
+        enable_gate_monitor: 是否启用门控监控。开启后会统计每层注意力输出门控的分布
+                             （mean/std/min/max、接近 0/1 的比例），用于判断门控是否正常工作，
+                             具体逻辑见 model/attn_output_gate.py 中的 GateMonitor
     """
     
     def __init__(
@@ -101,7 +103,7 @@ class GrandLineConfig(PretrainedConfig):
                 raise ValueError(f'Invalid attn_gate_type={attn_gate_type}')
             self.attn_gate_type = attn_gate_type
             self.attn_gate_init_bias = attn_gate_init_bias
-            # 门控监控开关（目前仅作为配置项透传，监控逻辑尚未实现）
+            # 门控监控开关：开启后 AttnOutputGate 会在 forward 中记录 gate 统计（见 GateMonitor）
             self.enable_gate_monitor = bool(enable_gate_monitor)
 
     

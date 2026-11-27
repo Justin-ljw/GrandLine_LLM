@@ -22,6 +22,51 @@ def Logger(content):
         print(content)
         
 
+def collect_gate_stats(model):
+    """
+    收集 Gated Attention 的 gate_monitor 统计（供训练日志使用）。
+
+    训练时 model 可能被 DDP 和/或 torch.compile 包了两层，因此这里依次剥掉：
+        DDP      -> model.module
+        compile  -> model._orig_mod
+    再调用模型自身的 get_gate_monitor_stats()。
+
+    Returns:
+        dict: {layer_id: stats_dict}；未启用 gate monitor 时为空 dict。
+    """
+    raw_model = getattr(model, 'module', model)              # 剥掉 DDP 外壳
+    raw_model = getattr(raw_model, '_orig_mod', raw_model)   # 剥掉 torch.compile 外壳
+    getter = getattr(raw_model, 'get_gate_monitor_stats', None)
+    return getter() if callable(getter) else {}
+
+
+def format_gate_stats(gate_stats):
+    """
+    把 collect_gate_stats() 的结果整理成日志友好的两种形式。
+
+    Args:
+        gate_stats: {layer_id: stats_dict}
+
+    Returns:
+        payload: 可直接传给 swanlab.log 的扁平 dict，key 形如 gate/layer_0/mean
+        text:    一行可读摘要，key 见 model/attn_output_gate.py 中 GateMonitor 的说明
+    """
+    payload = {}
+    parts = []
+    for layer_id in sorted(gate_stats):
+        s = gate_stats[layer_id]
+        prefix = f'gate/layer_{layer_id}'
+        for key in ('mean', 'std', 'min', 'max', 'closed_ratio', 'open_ratio'):
+            if key in s:
+                payload[f'{prefix}/{key}'] = s[key]
+        parts.append(
+            f'L{layer_id}: mean={s["mean"]:.3f} std={s["std"]:.3f} '
+            f'min={s["min"]:.3f} max={s["max"]:.3f} '
+            f'closed={s["closed_ratio"]:.1%} open={s["open_ratio"]:.1%}'
+        )
+    return payload, ' | '.join(parts)
+
+
 def get_lr(lr, current_step, total_steps, warmup_steps=0):
     """
     学习率调度器：Warmup + Cosine Decay

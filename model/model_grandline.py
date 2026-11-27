@@ -104,9 +104,11 @@ def repeat_key_value(x: torch.Tensor, n_rep: int) -> torch.Tensor:
 
 # 注意力机制实现，支持 Grouped Query Attention（GQA）
 class Attention(nn.Module):
-    def __init__(self, args: GrandLineConfig):
+    def __init__(self, args: GrandLineConfig, layer_id: int = None):
         super().__init__()
-        
+
+        # 记录所属层号，方便 gate_monitor 日志按层区分
+        self.layer_id = layer_id
         self.hidden_size = args.hidden_size
         # query头数（也是输出头数）
         self.num_attention_heads = args.num_attention_heads
@@ -136,7 +138,8 @@ class Attention(nn.Module):
         
         # Gated Attention
         if getattr(args, 'attn_gate_type', 'none') != 'none':
-            self.attn_output_gate = AttnOutputGate(args)
+            # 把 layer_id 传给门控模块，gate_monitor 打印日志时用于区分不同层
+            self.attn_output_gate = AttnOutputGate(args, layer_id=layer_id)
         else:
             self.attn_output_gate = None
         
@@ -296,7 +299,7 @@ class GrandLineBlock(nn.Module):
         self.hidden_size = args.hidden_size
         self.rms_norm_eps = args.rms_norm_eps
         
-        self.self_attn = Attention(args)
+        self.self_attn = Attention(args, layer_id=layer_id)
         self.feed_forward = FeedForward(args)
         self.input_rms_norm = RMSNorm(self.hidden_size, eps=self.rms_norm_eps)
         self.post_attn_rms_norm = RMSNorm(self.hidden_size, eps=self.rms_norm_eps)
@@ -429,6 +432,27 @@ class GrandLineForCausalLM(PreTrainedModel, GenerationMixin):
         # language modeling head，与 token embedding 共享权重
         self.lm_head = nn.Linear(self.config.hidden_size, self.config.vocab_size, bias=False)
         self.model.embed_token.weight = self.lm_head.weight  # 权重共享
+
+    def get_gate_monitor_stats(self):
+        """
+        收集所有层的 Gated Attention 门控统计（用于 gate_monitor）。
+
+        仅在 config.enable_gate_monitor=True 且 attn_gate_type != 'none' 时有内容，
+        否则返回空 dict。返回结构：
+            {layer_id: {'mean': ..., 'std': ..., 'min': ..., 'max': ...,
+                        'closed_ratio': ..., 'open_ratio': ..., 'numel': ...}}
+
+        含义见 model/attn_output_gate.py 中的 GateMonitor 说明。
+        """
+        stats = {}
+        for layer in self.model.layers:
+            gate_module = getattr(layer.self_attn, 'attn_output_gate', None)
+            if gate_module is None or gate_module.monitor is None:
+                continue
+            layer_stats = gate_module.monitor.get_stats()
+            if layer_stats is not None:
+                stats[layer.layer_id] = layer_stats
+        return stats
     
     def prepare_inputs_for_generation(self, input_ids, past_key_values=None, attention_mask=None, **kwargs):
         """
