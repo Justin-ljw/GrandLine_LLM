@@ -1,14 +1,28 @@
-import torch.nn as nn
+"""
+Gated Attention 的注意力输出门控模块。
+
+本模块同时支持 Dense（GrandLineConfig）与 MoE（GrandLineMoEConfig）两种架构：
+它只依赖两种 config 共有的字段
+    hidden_size / num_attention_heads / attn_gate_type / attn_gate_init_bias / enable_gate_monitor
+不依赖 intermediate_size、moe_intermediate_size、n_routed_experts 等架构特有字段。
+注意力头的维度与两个模型文件保持一致，统一由 hidden_size // num_attention_heads 推导，
+保证 Dense / MoE 以及从 config.json 加载的模型上，门控形状都与 attention 的真实输出形状匹配。
+"""
+
 import torch
-from .config import GrandLineConfig
+import torch.nn as nn
 
 try:
-    # torch>=2.0 提供 torch._dynamo.disable：被装饰的函数不会被 Dynamo 追踪。
-    # 这样即使开启了 torch.compile，监控逻辑也只是产生一次 graph break，而不会破坏/重编译计算图。
-    from torch._dynamo import disable as _dynamo_disable
-except Exception:  # pragma: no cover - 兼容没有 dynamo 的旧环境
-    def _dynamo_disable(fn):
-        return fn
+    # torch>=2.1 的公开 API：torch.compiler.disable。
+    # 被装饰的函数不会被 Dynamo 追踪，即使开启了 torch.compile，
+    # 监控逻辑也只会产生一次 graph break，而不会破坏/重编译计算图。
+    from torch.compiler import disable as _dynamo_disable
+except Exception:  # pragma: no cover - 兼容 torch 2.0：只有私有的 torch._dynamo.disable
+    try:
+        from torch._dynamo import disable as _dynamo_disable
+    except Exception:  # pragma: no cover - 极端旧环境（没有 dynamo）下退化为普通函数
+        def _dynamo_disable(fn):
+            return fn
 
 
 class GateMonitor:
@@ -115,9 +129,16 @@ class AttnOutputGate(nn.Module):
         - 'token'   : 每个 token 一个标量门
         - 'head'    : 每个注意力头一个门
         - 'channel' : 每个隐藏通道一个门（num_attention_heads * head_size）
+
+    兼容性：
+        config 可以是 GrandLineConfig（Dense）或 GrandLineMoEConfig（MoE），
+        本模块只使用两者共有的字段；head 维度按 hidden_size // num_attention_heads
+        推导，与 model_grandline.py / model_grandline_moe.py 中 Attention 的 head_dim 完全一致。
     """
 
-    def __init__(self, config: GrandLineConfig, layer_id: int = None):
+    _VALID_GATE_TYPES = ('token', 'head', 'channel')
+
+    def __init__(self, config, layer_id: int = None):
         super().__init__()
         self.config = config
         # 所属 Transformer 层编号，gate_monitor 打印日志时用于区分不同层
@@ -126,15 +147,32 @@ class AttnOutputGate(nn.Module):
         self.gate_type = getattr(config, 'attn_gate_type', 'none')
         self.init_bias = getattr(config, 'attn_gate_init_bias', 4.0)
 
+        if self.gate_type not in self._VALID_GATE_TYPES:
+            raise ValueError(
+                f'AttnOutputGate 只支持 attn_gate_type ∈ {self._VALID_GATE_TYPES}，'
+                f'当前为 {self.gate_type!r}（"none" 时不应创建 AttnOutputGate）'
+            )
+
+        # 与 Dense / MoE 两个模型文件一致：head_dim 由 hidden_size // num_attention_heads 推导，
+        # 而不是依赖 config.head_size（从 config.json 加载的配置可能没有该字段）。
+        self.hidden_size = config.hidden_size
+        self.num_attention_heads = config.num_attention_heads
+        if self.hidden_size % self.num_attention_heads != 0:
+            raise ValueError(
+                f'hidden_size={self.hidden_size} 不能被 '
+                f'num_attention_heads={self.num_attention_heads} 整除'
+            )
+        self.head_dim = self.hidden_size // self.num_attention_heads
+
         # 根据不同的 Gate 粒度调整 W_g 的维度
         if self.gate_type == 'token':
             out_dim = 1
         elif self.gate_type == 'head':
-            out_dim = self.config.num_attention_heads
-        elif self.gate_type == 'channel':
-            out_dim = self.config.num_attention_heads * self.config.head_size
+            out_dim = self.num_attention_heads
+        else:  # 'channel'
+            out_dim = self.num_attention_heads * self.head_dim
 
-        self.W_g = nn.Linear(self.config.hidden_size, out_dim, bias=True)
+        self.W_g = nn.Linear(self.hidden_size, out_dim, bias=True)
         nn.init.zeros_(self.W_g.weight)
         nn.init.constant_(self.W_g.bias, self.init_bias)
 
@@ -142,14 +180,14 @@ class AttnOutputGate(nn.Module):
         self.enable_monitor = bool(getattr(config, 'enable_gate_monitor', False))
         self.monitor = GateMonitor(layer_id=layer_id) if self.enable_monitor else None
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor :
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
             x: (batch_size, seq_len, hidden_size)
             attn_output: (batch_size, num_attn_head, seq_len, head_size)
 
             'token': (batch_size, seq_len, 1) -> (batch_size, 1, seq_len, 1)
             'head': (batch_size, seq_len, num_attn_head) -> (batch_size, num_attn_head, seq_len, 1)
-            'chanel': (batch_size, seq_len, num_attn_head * head_size) -> (batch_size, num_attn_head, seq_len, head_size)
+            'channel': (batch_size, seq_len, num_attn_head * head_size) -> (batch_size, num_attn_head, seq_len, head_size)
         """
         batch_size, seq_len, _ = x.shape
 
@@ -164,7 +202,7 @@ class AttnOutputGate(nn.Module):
             gate = gate.squeeze(-1)[:, None, :, None]
         elif self.gate_type == 'head':
             gate = gate.permute(0, 2, 1).unsqueeze(-1)
-        elif self.gate_type == 'channel':
-            gate = gate.view(batch_size, seq_len, self.config.num_attention_heads, self.config.head_size).permute(0, 2, 1, 3)
+        else:  # 'channel'
+            gate = gate.view(batch_size, seq_len, self.num_attention_heads, self.head_dim).permute(0, 2, 1, 3)
 
         return gate
