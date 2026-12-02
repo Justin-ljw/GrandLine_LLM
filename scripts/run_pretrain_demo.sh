@@ -206,7 +206,7 @@ echo "[info] nproc_per_node=$NPROC_PER_NODE"
 
 if [[ "$NPROC_PER_NODE" -eq 1 ]]; then
   echo "[run] single GPU / single process"
-  python train/pretrain.py \
+  python train/pretrain_ddp.py \
     --device "$DEVICE" \
     "${TRAIN_ARGS[@]}"
 else
@@ -217,6 +217,6 @@ else
     --nnodes=1 \
     --nproc_per_node "$NPROC_PER_NODE" \
     --master_port "$MASTER_PORT" \
-    train/pretrain.py \
+    train/pretrain_ddp.py \
     "${TRAIN_ARGS[@]}"
 fi

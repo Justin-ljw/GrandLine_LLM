@@ -286,8 +286,8 @@ GrandLine_LLM/
 ├── scripts/                        # 启动脚本
 │   └── run_pretrain_demo.sh        # 单卡/多卡预训练启动脚本 (支持 Dense / MoE 与门控)
 ├── train/                          # 模型训练生命周期管理与启动脚本
-│   ├── pretrain.py                 # 分布式预训练主干逻辑 (DDP并行, 自动断点续训, 余弦退火)
-│   ├── pretrain_without_ddp.py     # 单卡预训练基线实现 (用于调试或资源受限场景)
+│   ├── pretrain_ddp.py             # 分布式预训练主干逻辑 (DDP并行, 自动断点续训, 余弦退火)
+│   ├── pretrain_single.py          # 单卡预训练基线实现 (用于调试或资源受限场景)
 │   ├── train_sft.py                # 全参数指令微调训练流程控制
 │   ├── train_grpo.py               # 原生手写的 GRPO (Group Relative Policy Optimization) 强化学习脚本
 │   ├── train_tokenizer.py          # 基于自建语料域的 BPE 词表训练构建脚本
@@ -391,14 +391,14 @@ cd train\
 
 使用 `torchrun` 启动多卡并行预训练（以 4 卡为例）：
 ```bash
-torchrun --nproc_per_node=4 pretrain.py --data_path "YOUR_PRETRAIN_DATA_PATH" 
+torchrun --nproc_per_node=4 pretrain_ddp.py --data_path "YOUR_PRETRAIN_DATA_PATH" 
 ```
 
 **2. 单卡预训练 (Single-GPU Pre-training)** 
 
 针对资源受限或代码调试场景，可使用单卡基线版本：
 ```bash
-python pretrain_without_ddp.py --data_path "YOUR_PRETRAIN_DATA_PATH" 
+python pretrain_single.py --data_path "YOUR_PRETRAIN_DATA_PATH" 
 ```
 
 **3. 指令微调 (Supervised Fine-Tuning, SFT)**
@@ -428,13 +428,13 @@ python train_grpo.py --sft_model_path "model_weight/dense/thinking_distill_768.p
 
 所有训练脚本通过 `--architecture_type moe` 切换到 MoE，专家超参可用 `--moe_intermediate_size` / `--n_shared_experts` / `--n_routed_experts` / `--num_experts_per_tok` 覆盖；权重架构需与参数匹配：
 ```bash
-python pretrain.py --architecture_type moe --data_path "YOUR_PRETRAIN_DATA_PATH"
+python pretrain_ddp.py --architecture_type moe --data_path "YOUR_PRETRAIN_DATA_PATH"
 ```
 
 **7. Gate Attention 门控实验**
 
 ```bash
-python pretrain.py --attn_gate_type head --enable_gate_monitor 1 --data_path "YOUR_PRETRAIN_DATA_PATH"
+python pretrain_ddp.py --attn_gate_type head --enable_gate_monitor 1 --data_path "YOUR_PRETRAIN_DATA_PATH"
 ```
 
 ---

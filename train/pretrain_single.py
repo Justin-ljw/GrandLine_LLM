@@ -1,6 +1,6 @@
 """
 单卡预训练脚本（无 DDP）
-用法: python pretrain_without_ddp.py [args]
+用法: python pretrain_single.py [args]
 """
 import os
 import sys

@@ -420,7 +420,7 @@ if __name__ == "__main__":
     parser.add_argument("--architecture_type", type=str, default="dense", choices=["dense", "moe"], help="模型架构类型（dense=标准FFN，moe=混合专家）")
     parser.add_argument('--max_seq_len', default=128, type=int)
     parser.add_argument("--max_gen_len", type=int, default=512)
-    # [GateAttn兼容] 与 pretrain.py / pretrain_without_ddp.py 保持一致的 Gated Attention 参数
+    # [GateAttn兼容] 与 pretrain_ddp.py / pretrain_single.py 保持一致的 Gated Attention 参数
     parser.add_argument("--attn_gate_type", type=str, default="none", help="注意力门控类型（none/token/head/channel）")
     parser.add_argument("--attn_gate_init_bias", type=float, default=4.0, help="注意力门控投影层bias初始值")
     

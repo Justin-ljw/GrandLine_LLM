@@ -19,7 +19,7 @@ bash scripts/run_pretrain_demo.sh
 
 ## 1. 核心原则
 
-- 预训练主入口只看 `train/pretrain.py`；
+- 预训练主入口只看 `train/pretrain_ddp.py`；
 - 数据下载是环境验收的一部分，不应跳过；
 - `scripts/run_pretrain_demo.sh` 是教学脚本，不是排障主入口；
 - 启动验证只需要看到训练**开始打印 step**，不要求完整跑完一个 epoch；
@@ -146,7 +146,7 @@ ls -lh data/pretrain_data/spongebob_pretrain_512.meta
 推荐先用保守配置做 smoke test：
 
 ```bash
-python train/pretrain.py \
+python train/pretrain_ddp.py \
   --device cuda:0 \
   --data_path data/pretrain_data/spongebob_pretrain_512.bin \
   --save_dir pretrain_out/verify_single \
@@ -194,7 +194,7 @@ torchrun \
   --nnodes 1 \
   --nproc_per_node 2 \
   --master_port 29500 \
-  train/pretrain.py \
+  train/pretrain_ddp.py \
   --data_path data/pretrain_data/spongebob_pretrain_512.bin \
   --save_dir pretrain_out/verify_ddp2 \
   --epochs 1 \

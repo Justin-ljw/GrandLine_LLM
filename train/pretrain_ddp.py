@@ -4,7 +4,7 @@ GrandLine 预训练脚本（支持多卡 DDP）
 单机多卡-数据并行训练 DistributedDataParallel（DDP）：多个GPU协同训练，每个GPU一个进程，每个GPU都有完整的模型副本，且每个GPU中的模型始终保持一致。
 但每个GPU处理的是不同的数据分片（通过 DistributedSampler 实现），每个GPU计算自己的梯度，然后通过通信机制求出所有GPU的平均梯度来同步更新所有GPU的模型参数（类似于梯度累积）。
 
-与 pretrain_without_ddp.py 的差异已用 [DDP] 标出：主要为分布式初始化、Sampler、DDP 包模型、
+与 pretrain_single.py 的差异已用 [DDP] 标出：主要为分布式初始化、Sampler、DDP 包模型、
 主进程判断（保存/评测）、总步数按 world_size 分片、训练循环用 train_sampler、结束时 destroy_process_group。
 """
 import os
@@ -23,11 +23,11 @@ import argparse
 import time
 import warnings
 import torch
-import torch.distributed as dist  # [DDP] 多进程/多 GPU 通信；without_ddp 无此 import
+import torch.distributed as dist  # [DDP] 多进程/多 GPU 通信；pretrain_single 无此 import
 from contextlib import nullcontext
 from torch import optim
-from torch.nn.parallel import DistributedDataParallel  # [DDP] DDP 包模型；without_ddp 无
-from torch.utils.data import DataLoader, DistributedSampler  # [DDP] 多卡用 DistributedSampler；without_ddp 仅 DataLoader
+from torch.nn.parallel import DistributedDataParallel  # [DDP] DDP 包模型；pretrain_single 无
+from torch.utils.data import DataLoader, DistributedSampler  # [DDP] 多卡用 DistributedSampler；pretrain_single 仅 DataLoader
 from dataset.pretrain_dataset import PretrainDataset
 from model.config import GrandLineConfig
 from model.model_grandline import GrandLineForCausalLM
@@ -35,7 +35,7 @@ from model.model_grandline import GrandLineForCausalLM
 from model.config_moe import GrandLineMoEConfig
 from model.model_grandline_moe import GrandLineMoEForCausalLM
 
-from utils import get_lr, Logger, is_main_process, init_distributed_mode, SkipBatchSampler, collect_gate_stats, format_gate_stats  # [DDP] is_main_process/init_distributed_mode 仅 DDP 用；without_ddp 无
+from utils import get_lr, Logger, is_main_process, init_distributed_mode, SkipBatchSampler, collect_gate_stats, format_gate_stats  # [DDP] is_main_process/init_distributed_mode 仅 DDP 用；pretrain_single 无
 from benchmark.evaluator import run_benchmark
 
 _BENCH_PRETRAIN_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "benchmark")
@@ -140,14 +140,14 @@ def train_epoch(epoch, loader, iters, start_step=0, swanlab=None, total_steps=No
                     if swanlab:
                         swanlab.log(gate_payload, step=global_step)
 
-        # 保存 checkpoint [DDP] 仅主进程写盘；without_ddp 无 is_main_process() 判断
+        # 保存 checkpoint [DDP] 仅主进程写盘；pretrain_single 无 is_main_process() 判断
         if (global_step % args.save_interval == 0 or step == iters - 1) and is_main_process():
             model.eval()
             
             ckp_dir = f'{full_save_dir}/global_step_{global_step}'
             os.makedirs(ckp_dir, exist_ok=True)
             
-            # [DDP] DDP 下取 .module 才是真实模型；without_ddp 仅 getattr(model, '_orig_mod', model)
+            # [DDP] DDP 下取 .module 才是真实模型；pretrain_single 仅 getattr(model, '_orig_mod', model)
             raw_model = model.module if isinstance(model, DistributedDataParallel) else model
             raw_model = getattr(raw_model, '_orig_mod', raw_model)
             # 把权重参数转换为 FP16 来保存
@@ -167,7 +167,7 @@ def train_epoch(epoch, loader, iters, start_step=0, swanlab=None, total_steps=No
             Logger(f'Checkpoint saved at step {global_step} to {ckp_dir}')
             model.train()
 
-        # Benchmark 评测 [DDP] 仅主进程跑；without_ddp 无 is_main_process() 判断
+        # Benchmark 评测 [DDP] 仅主进程跑；pretrain_single 无 is_main_process() 判断
         if args.eval_bench == 1 and tokenizer is not None and global_step % args.eval_interval == 0 and is_main_process():
             model.eval()
             # benchmark 的数据路径
@@ -238,7 +238,7 @@ if __name__ == "__main__":
 
 
     # ========== 1. [DDP] 初始化分布式环境 ==========
-    # without_ddp 无此步骤，直接进入配置目录
+    # pretrain_single 无此步骤，直接进入配置目录
     local_rank = init_distributed_mode()  # 多卡时初始化进程组并返回本卡 GPU 号
     if dist.is_initialized(): args.device = f"cuda:{local_rank}"  # DDP 时每进程用不同 GPU
 
@@ -278,7 +278,7 @@ if __name__ == "__main__":
     
     # ========== 4. 配置swanlab ==========
     swanlab_run = None
-    if args.use_swanlab == 1 and is_main_process():  # [DDP] 仅主进程上报；without_ddp 无 is_main_process()
+    if args.use_swanlab == 1 and is_main_process():  # [DDP] 仅主进程上报；pretrain_single 无 is_main_process()
         import swanlab
         # 传自己的 API Key
         swanlab.login(api_key=os.environ.get("SWANLAB_API_KEY", ""))
@@ -371,7 +371,7 @@ if __name__ == "__main__":
     # 数据集（加载预处理好的.bin文件）
     Logger('Loading dataset...')
     train_ds = PretrainDataset(data_path=args.data_path, seq_len=args.max_seq_len)
-    # [DDP] 多卡用 DistributedSampler 分片；without_ddp 无 train_sampler，后面用 indices
+    # [DDP] 多卡用 DistributedSampler 分片；pretrain_single 无 train_sampler，后面用 indices
     train_sampler = DistributedSampler(train_ds) if dist.is_initialized() else None
     Logger('Dataset ready')
     
@@ -397,7 +397,7 @@ if __name__ == "__main__":
         Logger(f'Checkpoint loaded: epoch={start_epoch}, step={start_step}')
     
     # ========== 7. [DDP] DDP 包模型 ==========
-    # without_ddp 无此整段，不包 DDP
+    # pretrain_single 无此整段，不包 DDP
     if dist.is_initialized():
         Logger('Wrapping model with DDP...')
         model._ddp_params_and_buffers_to_ignore = {"freqs_cos", "freqs_sin"}
@@ -405,7 +405,7 @@ if __name__ == "__main__":
         Logger('DDP ready')
 
     # ========== 8. 计算总步数 ==========
-    # [DDP] 多卡时除以 world_size；without_ddp 为 len(train_ds) // args.batch_size
+    # [DDP] 多卡时除以 world_size；pretrain_single 为 len(train_ds) // args.batch_size
     world_size = dist.get_world_size() if dist.is_initialized() else 1
     steps_per_epoch = len(train_ds) // (args.batch_size * world_size)
     total_steps = args.epochs * steps_per_epoch
@@ -414,7 +414,7 @@ if __name__ == "__main__":
     Logger(f'Total training steps: {total_steps}, Warmup steps: {warmup_steps} (3%)')
     
     # ========== 8.5. 初始评测 (step 0) ==========
-    # [DDP] 仅主进程评测；without_ddp 无 is_main_process()
+    # [DDP] 仅主进程评测；pretrain_single 无 is_main_process()
     if args.eval_bench == 1 and tokenizer is not None and is_main_process() and start_epoch == 0 and start_step == 0:
         Logger('Running initial benchmark evaluation (step 0)...')
         model.eval()
@@ -432,14 +432,14 @@ if __name__ == "__main__":
     # ========== 9. 开始训练 ==========
     Logger(f'Starting training: {args.epochs} epochs, batch_size={args.batch_size}')
     for epoch in range(start_epoch, args.epochs):
-        train_sampler and train_sampler.set_epoch(epoch)  # [DDP] 多卡时打乱各卡分片；without_ddp 无此行
+        train_sampler and train_sampler.set_epoch(epoch)  # [DDP] 多卡时打乱各卡分片；pretrain_single 无此行
         # 用 epoch 固定种子，保证续训时同一 epoch 的打乱顺序与初次训练完全一致
         g = torch.Generator()
         g.manual_seed(epoch)
         indices = torch.randperm(len(train_ds), generator=g).tolist()
         
         skip = start_step if (epoch == start_epoch and start_step > 0) else 0
-        # [DDP] 多卡用 train_sampler，单卡用 indices；without_ddp 仅 SkipBatchSampler(indices, ...)
+        # [DDP] 多卡用 train_sampler，单卡用 indices；pretrain_single 仅 SkipBatchSampler(indices, ...)
         batch_sampler = SkipBatchSampler(train_sampler or indices, args.batch_size, skip)
         Logger(f'Creating DataLoader for epoch {epoch+1}...')
         loader = DataLoader(train_ds, batch_sampler=batch_sampler, num_workers=args.num_workers, pin_memory=True)
@@ -469,7 +469,7 @@ if __name__ == "__main__":
                 )
     
     # ========== 10. [DDP] 清理分布式进程组 ==========
-    # without_ddp 无此步骤，仅 Logger('Training done.')
+    # pretrain_single 无此步骤，仅 Logger('Training done.')
     if dist.is_initialized(): dist.destroy_process_group()
     
     Logger('Training done.')
