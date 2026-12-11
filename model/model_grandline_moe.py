@@ -333,22 +333,45 @@ class GrandLineMoE(nn.Module):
         
         # 2. Routed experts output
         topk_weights, topk_indices, aux_loss = self.router(hidden_states)
-        
+
+        # 把 (token, top-k 槽位) 展平成一条条"路由记录"：
+        #   flat_expert[j] 这条记录命中哪个专家
+        #   flat_weight[j] 该记录的路由权重
+        #   token_ids[j]   该记录属于哪个 token
+        # 这样下面按专家聚合时不需要任何 if / 布尔掩码索引，避免 torch.compile 断图
+        num_tokens, top_k = topk_indices.shape
+        flat_expert = topk_indices.reshape(-1)
+        flat_weight = topk_weights.reshape(-1)
+        token_ids = torch.arange(num_tokens, device=flat_expert.device).repeat_interleave(top_k)
+
+        # 每个 token 的最终输出 = 它命中的各个专家的输出 × 各自路由权重，再求和。
+        # routed_output 形状 (T, H)：T = batch*seq_len 个 token，H = hidden_dim
         routed_output = torch.zeros_like(flat_hidden_states)
         for i, expert in enumerate(self.routed_experts):
-            expert_mask = (topk_indices == i)
-            if expert_mask.any():
-                expert_inputs = flat_hidden_states[expert_mask.any(dim=-1)]
-                expert_outputs = expert(expert_inputs)
-                
-                # Combine weights
-                for k in range(topk_indices.shape[1]):
-                    k_mask = (topk_indices[:, k] == i)
-                    if k_mask.any():
-                        routed_output[k_mask] += expert_outputs[k_mask[expert_mask.any(dim=-1)]] * topk_weights[k_mask, k].unsqueeze(-1)
-                        
+            # 1) 找出"命中专家 i"的全部路由记录。
+            #    flat_expert 形如 [专家2, 专家0, 专家5, ...]，长度 T*K（每个 token 有 K 条记录）；
+            #    (flat_expert == i) 是布尔向量，nonzero 返回其中为 True 的下标 slots（长度 n = 命中数）。
+            #    例：flat_expert = [0, 1, 0]，i=0 → slots = [0, 2]
+            slots = (flat_expert == i).nonzero(as_tuple=True)[0]
+
+            # 2) 把"路由记录下标"翻译成"token 下标"。
+            #    token_ids 形如 [0,0,1,1,...]：第 j 条记录属于第 token_ids[j] 个 token。
+            #    例：T=2, K=2 → token_ids = [0,0,1,1]；slots=[0,2] → rows=[0,1]
+            rows = token_ids[slots]
+
+            # 3) 取出这些 token 的隐藏状态（形状 (n, H)）送进专家 i，得到专家输出（仍是 (n, H)）。
+            #    没有 token 命中时 rows 是空张量，但 Linear 对 (0, H) 依然合法，
+            #    所以这里不需要写 if 判空（写了反而会让 torch.compile 断图）。
+            expert_out = expert(flat_hidden_states.index_select(0, rows))
+
+            # 4) 乘上每条记录的路由权重，再累加回对应 token 的位置：
+            #    routed_output[rows] += expert_out * 权重。
+            #    flat_weight[slots] 形状 (n,)，unsqueeze(-1) 变成 (n, 1)，才能广播到 (n, H)。
+            #    同一个 token 被多个专家选中时，index_add_ 会把这几个专家的贡献自动相加。
+            routed_output.index_add_(0, rows, expert_out * flat_weight[slots].unsqueeze(-1))
+
         routed_output = routed_output.view(batch_size, seq_len, hidden_dim)
-        
+
         return shared_output + routed_output, aux_loss
 
 
