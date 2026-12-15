@@ -177,7 +177,10 @@ class Attention(nn.Module):
         cos, sin = position_embeddings
         xq, xk = apply_rotary_pos_emb(xq, xk, cos, sin)
         
-        # 如果提供了 past_key_value，则将其与当前的 kry 和 value 拼接起来（在 seq_len 维度）
+        # 记录本次调用前是否已有缓存（后面 past_key_value 会被重新赋值为新的 cache）
+        has_past = past_key_value is not None
+
+        # 如果提供了 past_key_value，则将其与当前的 key 和 value 拼接起来（在 seq_len 维度）
         if past_key_value is not None:
             xk = torch.cat([past_key_value[0], xk], dim=1)
             xv = torch.cat([past_key_value[1], xv], dim=1)
@@ -191,9 +194,9 @@ class Attention(nn.Module):
         )
         
         # 使用 Flash Attention (PyTorch >= 2.0) - 仅在训练时且无 KV cache 时启用
-        # （ Flash Attention 未显示支持 KV Cache ，若要用 KV Cache 要手动实现 Attention ）
+        # （ Flash Attention 未显式支持 KV Cache ，若要用 KV Cache 要手动实现 Attention ）
         # Flash Attention 是 pytorch 官方在2.0版本引入的一种高效的注意力实现，本质是实现了底层算子优化，Attention的计算原理不变
-        if self.flash_attn and (seq_len > 1) and (past_key_value is None):
+        if self.flash_attn and (seq_len > 1) and (not has_past):
             
             # 预训练时满 token ，无 padding，直接使用 is_causal=True（最快路径）
             if attention_mask is None or torch.all(attention_mask == 1):
@@ -547,8 +550,18 @@ class GrandLineMoEForCausalLM(PreTrainedModel, GenerationMixin):
         """
         为 generation 处理输入：如果有过去计算的 KV cache，则只输入最后一个 token
         """
+        # transformers 在 prefill 阶段也会传入一个空的 Cache 对象（DynamicCache 等），
+        # 不能只判断 past_key_values 是否为 None，否则会把整个 prompt 截断成最后一个 token
+        has_past = past_key_values is not None
+        if has_past and hasattr(past_key_values, 'get_seq_length'):
+            # transformers 新版 Cache 对象：空 cache 的 seq_length 为 0
+            has_past = past_key_values.get_seq_length() > 0
+        elif has_past and isinstance(past_key_values, (list, tuple)):
+            # 自定义的 list[(k, v), ...] 形式，可能包含全 None 占位
+            has_past = any(layer is not None for layer in past_key_values)
+
         # 如果 past_key_values 存在，说明之前已经把前面的 token 缓存了
-        if past_key_values is not None:
+        if has_past:
             # 只有最后生成的那个 token 需要送入模型，大大节省算力
             input_ids = input_ids[:, -1:]
             

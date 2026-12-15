@@ -6,6 +6,8 @@ import torch
 from transformers import AutoTokenizer, TextStreamer
 from model.config import GrandLineConfig
 from model.model_grandline import GrandLineForCausalLM
+from model.config_moe import GrandLineMoEConfig
+from model.model_grandline_moe import GrandLineMoEForCausalLM
 
 def main():
     parser = argparse.ArgumentParser(description="GrandLine模型交互对话")
@@ -18,6 +20,8 @@ def main():
     parser.add_argument('--temperature', default=0.2, type=float, help="生成温度（0-1）")
     parser.add_argument('--top_p', default=0.7, type=float, help="nucleus采样阈值")
     parser.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu', type=str)
+    parser.add_argument('--architecture_type', default='auto', type=str, choices=['auto', 'dense', 'moe'], help="模型架构：auto=根据权重自动判断")
+    parser.add_argument('--attn_gate_type', default='auto', type=str, choices=['auto', 'none', 'token', 'head', 'channel'], help="注意力门控类型：auto=根据权重自动判断")
     parser.add_argument('--multi_turn', action='store_true', help="保留对话历史（多轮）；不传则单轮，每轮独立")
     args = parser.parse_args()
     
@@ -31,12 +35,44 @@ def main():
     print(f'加载模型: {args.model_path}')
     tokenizer = AutoTokenizer.from_pretrained(args.tokenizer_path)
     
-    model = GrandLineForCausalLM(GrandLineConfig(
-        hidden_size=args.hidden_size,
-        num_hidden_layers=args.num_hidden_layers
-    ))
-    model.load_state_dict(torch.load(args.model_path, map_location=args.device))
+    # 先加载权重到 CPU，再根据权重里的 key 自动推断训练时的架构配置
+    # （训练时保存的就是 model.state_dict()，MoE/门控结构都能从权重名和形状看出来）
+    state_dict = torch.load(args.model_path, map_location='cpu', weights_only=True)
+
+    arch = args.architecture_type
+    if arch == 'auto':
+        arch = 'moe' if any('routed_experts' in k for k in state_dict) else 'dense'
+
+    gate_type = args.attn_gate_type
+    if gate_type == 'auto':
+        w_g = state_dict.get('model.layers.0.self_attn.attn_output_gate.W_g.weight')
+        if w_g is None:
+            gate_type = 'none'
+        elif w_g.shape[0] == 1:
+            gate_type = 'token'          # 每个 token 一个门控
+        elif w_g.shape[0] == args.hidden_size:
+            gate_type = 'channel'        # 每个通道一个门控
+        else:
+            gate_type = 'head'           # 每个注意力头一个门控
+
+    if arch == 'moe':
+        config = GrandLineMoEConfig(
+            hidden_size=args.hidden_size,
+            num_hidden_layers=args.num_hidden_layers,
+            attn_gate_type=gate_type
+        )
+        model = GrandLineMoEForCausalLM(config)
+    else:
+        config = GrandLineConfig(
+            hidden_size=args.hidden_size,
+            num_hidden_layers=args.num_hidden_layers,
+            attn_gate_type=gate_type
+        )
+        model = GrandLineForCausalLM(config)
+
+    model.load_state_dict(state_dict)
     model.eval().to(args.device)
+    print(f'🏗️  架构: {arch} | gate_type: {gate_type} | 参数量: {sum(p.numel() for p in model.parameters())/1e6:.1f}M')
     
     print(f'✅ 模型加载完成！设备: {args.device}')
     print(f'📝 模型类型: {args.model_type} ({"对话模式" if args.model_type == "sft" else "文本续写"})')
