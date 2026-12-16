@@ -201,7 +201,13 @@ GrandLine_LLM 是一个从零开始构建的 **类 Qwen 3 Dense架构 / Deepseek
 ---
 
 ### 🟠 MoE 架构模型 (0.257B)
-> **[TODO: 将在此处补充 MoE 模型的训练流水线、Loss 收敛图表与相应的训练策略分析]**
+
+#### 1. 预训练阶段 (Pre-training)
+MoE 架构在相同的 Next-Token Prediction 目标下预训练约 11k steps，Loss 从 ~9.5 快速下降至 ~3.0，并稳定收敛在 **~2.2**，与相同激活参数量 (87M) 的 Dense 架构水平相当。
+![MoE Pre-train Loss](images/Pretrain_MoE_Loss.png)
+
+#### 2. SFT / RL 阶段
+> **[TODO: 将在此处补充 MoE 模型的 SFT 与 GRPO 训练流水线、Loss 收敛图表与相应的训练策略分析]**
 
 ---
 
@@ -246,7 +252,14 @@ GrandLine_LLM 是一个从零开始构建的 **类 Qwen 3 Dense架构 / Deepseek
 ---
 
 ### 🟠 MoE 架构模型表现
-> **[TODO: 将在此处补充 MoE 模型在各指标下的 Benchmark 打分，以及其在多专家调度下的实际生成用例比对]**
+
+#### 1. 预训练阶段 (Pre-training)
+- **C3 & XCOPA Benchmark 测试结果**:
+  MoE 预训练模型最终 C3 准确率约 **0.385**，XCOPA 准确率约 **0.543**，与 Dense 架构预训练阶段表现基本持平。
+  ![MoE C3 and XCOPA](images/Pretrain_MoE_Benchmark.png)
+
+#### 2. SFT / RL / 生成示例
+> **[TODO: 将在此处补充 MoE 模型 SFT 与 RL 阶段的 Benchmark 打分，以及其在多专家调度下的实际生成用例比对]**
 
 ---
 
