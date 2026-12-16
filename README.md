@@ -200,7 +200,7 @@ GrandLine_LLM 是一个从零开始构建的 **类 Qwen 3 Dense架构 / Deepseek
 
 ---
 
-### 🟠 MoE 架构模型 (0.257B)
+### 🟠 MoE 架构模型 (0.257B - A0.087B)
 
 #### 1. 预训练阶段 (Pre-training)
 MoE 架构在相同的 Next-Token Prediction 目标下预训练约 11k steps，Loss 从 ~9.5 快速下降至 ~3.0，并稳定收敛在 **~2.2**，与相同激活参数量 (87M) 的 Dense 架构水平相当。
