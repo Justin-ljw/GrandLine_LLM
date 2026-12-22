@@ -305,7 +305,6 @@ GrandLine_LLM/
 │   ├── train_grpo.py               # 原生手写的 GRPO (Group Relative Policy Optimization) 强化学习脚本
 │   ├── train_tokenizer.py          # 基于自建语料域的 BPE 词表训练构建脚本
 │   └── utils.py                    # 训练通用的基础设施与工具函数 (I/O, Logging, Checkpointing, GateMonitor 统计)
-├── pretrain_tutorial.md            # 新环境配置、依赖安装与预训练验收指南
 ├── eval.py                         # 基于控制台的终端对话推理与模型快速测试入口
 ├── requirements.txt                # 项目运行环境声明与 Python 依赖清单
 └── README.md                       # 项目使用手册与技术文档
@@ -391,7 +390,18 @@ ARCHITECTURE_TYPE=moe bash scripts/run_pretrain_demo.sh                     # Mo
 ATTN_GATE_TYPE=head ENABLE_GATE_MONITOR=1 bash scripts/run_pretrain_demo.sh # 门控实验
 ```
 
-完整环境配置与验收流程见 [pretrain_tutorial.md](pretrain_tutorial.md)。
+环境与数据准备：
+
+- 建议固定 `export OMP_NUM_THREADS=1` 和 `export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`；
+- 预训练数据来自 ModelScope 的 `Harris/SpongeBobPRO`，只需下载 `SpongeBobPRO_pretrain_512_final.bin/.meta` 并规范化为 `data/pretrain_data/spongebob_pretrain_512.bin/.meta`（脚本默认路径）：
+  ```bash
+  mkdir -p data/pretrain_data
+  modelscope download --dataset Harris/SpongeBobPRO --local_dir data/pretrain_data \
+    SpongeBobPRO_pretrain_512_final.bin SpongeBobPRO_pretrain_512_final.meta
+  cp -f data/pretrain_data/SpongeBobPRO_pretrain_512_final.bin  data/pretrain_data/spongebob_pretrain_512.bin
+  cp -f data/pretrain_data/SpongeBobPRO_pretrain_512_final.meta data/pretrain_data/spongebob_pretrain_512.meta
+  ```
+- 验收只需看到训练开始打印 step（日志出现 `Starting training:` 与 `Epoch:[...]`），可用 `--use_swanlab 0 --use_compile 0 --eval_bench 0` 加速验证；`--batch_size` 为每卡 batch，OOM 时先调小。
 
 <br>
 
